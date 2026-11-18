@@ -28,7 +28,7 @@ from mcp_client.registry import ToolRegistry
 from model.client import ModelClient
 from model.messages import Message, ToolCall
 from workspace.manager import WorkspaceManager
-from utils.logging import log_context, log_event, new_run_id #, log_payloads_enabled
+from utils.logging import log_context, log_event, new_run_id, log_payloads_enabled
 from utils.task_journal import (
     TaskJournal,
     read_task_journal,
@@ -169,12 +169,12 @@ class AgentLoop:
                 task_length=len(task),
                 journal_path=str(journal.path),
             )
-            # if log_payloads_enabled():
-            #     log_event(
-            #         "agent.task",
-            #         level=logging.DEBUG,
-            #         task=task,
-            #     )
+            if log_payloads_enabled():
+                log_event(
+                    "agent.task",
+                    level=logging.DEBUG,
+                    task=task,
+                )
             try:
                 state = self._run(task)
             except Exception as exc:
@@ -223,12 +223,12 @@ class AgentLoop:
                     level=logging.WARNING,
                     error=state.error,
                 )
-            # if log_payloads_enabled():
-            #     log_event(
-            #         "agent.final_answer",
-            #         level=logging.DEBUG,
-            #         answer=state.final_answer,
-            #     )
+            if log_payloads_enabled():
+                log_event(
+                    "agent.final_answer",
+                    level=logging.DEBUG,
+                    answer=state.final_answer,
+                )
             return state
 
     def _run(
@@ -1768,15 +1768,15 @@ class AgentLoop:
             call_id=tool_call.call_id,
             argument_names=sorted(tool_call.arguments),
         )
-        # if log_payloads_enabled():
-        #     log_event(
-        #         "agent.tool.arguments",
-        #         level=logging.DEBUG,
-        #         tool_name=tool_call.tool_name,
-        #         call_id=tool_call.call_id,
-        #         reason=tool_call.reason_for_tool,
-        #         arguments=tool_call.arguments,
-        #     )
+        if log_payloads_enabled():
+            log_event(
+                "agent.tool.arguments",
+                level=logging.DEBUG,
+                tool_name=tool_call.tool_name,
+                call_id=tool_call.call_id,
+                reason=tool_call.reason_for_tool,
+                arguments=tool_call.arguments,
+            )
 
         if tool_call.tool_name == "delegate_task":
             return self._execute_subagent(
@@ -1880,16 +1880,16 @@ class AgentLoop:
             result_type=type(execution.result).__name__,
             error=execution.error,
         )
-        # if log_payloads_enabled():
-        #     log_event(
-        #         "agent.tool.result",
-        #         level=logging.DEBUG,
-        #         tool_name=tool_call.tool_name,
-        #         call_id=tool_call.call_id,
-        #         success=execution.success,
-        #         result=execution.result,
-        #         error=execution.error,
-        #     )
+        if log_payloads_enabled():
+            log_event(
+                "agent.tool.result",
+                level=logging.DEBUG,
+                tool_name=tool_call.tool_name,
+                call_id=tool_call.call_id,
+                success=execution.success,
+                result=execution.result,
+                error=execution.error,
+            )
 
         return execution
 

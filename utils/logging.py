@@ -71,6 +71,8 @@ def configure_logging(level: str | None = None) -> logging.Logger:
 def new_run_id() -> str:
 	return uuid.uuid4().hex
 
+def log_payloads_enabled() -> bool:
+	return True
 
 @contextmanager
 def log_context(**fields: Any) -> Iterator[None]:
