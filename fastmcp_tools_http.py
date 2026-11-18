@@ -1455,8 +1455,10 @@ def directory_tree(
 if __name__ == "__main__":
     print(f"Agent workspace: {workspace.root}")
 
-    mcp.run(
+    mcp.run() # Use mcp.run() and npx @modelcontextprotocol/inspector python fastmcp_tools_http.py for local testing
+    
+    '''mcp.run(
         transport="http",
         host=os.getenv("MCP_HOST", "127.0.0.1"),
         port=int(os.getenv("MCP_PORT", "8082")),
-    )
+    )'''

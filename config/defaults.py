@@ -2,14 +2,14 @@
 Default configuration for the local agent runtime.
 """
 
-DEFAULT_MODEL = "gemma4:e4b"
-DEFAULT_MODEL_PROVIDER = "nvidia"
+DEFAULT_MODEL = "gemma4:e4b" # gpt-oss:120b-cloud
+DEFAULT_MODEL_PROVIDER = "ollama" # nvidia, ollama
 
 DEFAULT_MCP_URL = "http://127.0.0.1:8082/mcp"
 
 # Agent loop limits
-DEFAULT_MAX_ITERATIONS = 30
-DEFAULT_MAX_TOOL_CALLS = 100
+DEFAULT_MAX_ITERATIONS = 2 # 30
+DEFAULT_MAX_TOOL_CALLS = 200 # 100
 DEFAULT_MAX_CONTEXT_MESSAGES = 50
 DEFAULT_MAX_CONTEXT_TOKENS = 16000
 DEFAULT_ENABLE_SUBAGENTS = True
@@ -60,7 +60,7 @@ MAX_WEB_CONTENT_CHARS = 40_000
 
 # Workspace security
 ALLOW_DELETE = True
-ALLOW_GIT_WRITE = False
+ALLOW_GIT_WRITE = True # False
 ALLOW_NETWORK = True
 ALLOW_SHELL = True
 

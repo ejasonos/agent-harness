@@ -136,6 +136,7 @@ class MCPClient:
             self.session_id = session_id
 
         if response.status_code >= 400:
+            "uncomment the code below after restoring utils codebase"
             log_event(
                 "mcp.response.error",
                 level=logging.ERROR,
