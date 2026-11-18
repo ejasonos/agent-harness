@@ -11,6 +11,8 @@ node_modules/*
 __pycache__
 __pycache__/*
 */__pycache__
+agent/__pycache__/*
+mcp_client/__pycache__/*
 */*/__pycache__/*
 */*/*/__pycache__/*
 */*/*/*/__pycache__/*
