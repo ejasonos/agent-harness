@@ -51,10 +51,7 @@ agent = AgentLoop(
     ),
 )
 
-task = """
-Create a poem folder and write the complete poem into it 'Twinkle Twinkle Little Star'.
-Ensure the other stanzas of the poem are included e.g when the blazing sun is gone, when the darkness..
-"""
+task = """Create a poem folder and write the complete poem into it 'Twinkle Twinkle Little Star'.Ensure the other stanzas of the poem are included e.g when the blazing sun is gone, when the darkness.."""
 
 original_plan = agent.planner.plan
 
