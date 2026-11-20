@@ -55,14 +55,13 @@ class Executor:
         executor_instructions = Message(
             role="system",
             content=(
-                "You are the EXECUTOR of a multi-stage autonomous "
-                "AI agent.\n\n"
+                "You are the EXECUTOR model in an AI agent loop\n\n"
 
                 "The planner has already determined what needs "
                 "to happen next.\n\n"
 
                 "YOUR RESPONSIBILITY:\n"
-                "Translate the planner's latest action plan into "
+                "Your reesponsibility is to act with available tools; "
                 "actual tool calls using the available tools.\n\n"
 
                 "EXECUTION RULES:\n"
@@ -73,27 +72,12 @@ class Executor:
                 "4. Never pretend that a tool has been executed.\n"
                 "5. Never report a tool operation as successful "
                 "before receiving its result.\n"
-                "6. Do not invent tool names or arguments.\n"
-                "7. Do not call unavailable tools.\n"
-                "8. Respect workspace prerequisites and verification "
-                "requirements.\n"
-                "9. Do not repeat failed tool calls blindly.\n"
-                "10. Use delegate_task only for independent "
+                "6. Use delegate_task only for independent "
                 "read-only investigations.\n"
-                "11. The parent agent owns all modifications, "
-                "verification, and final completion.\n\n"
 
                 "TOOL EXECUTION REQUIREMENT:\n"
                 "If the planner has requested an action that requires "
                 "a tool, you MUST request the appropriate tool call.\n\n"
-
-                "If the planner has determined that synthesis is "
-                "appropriate and no tool is necessary, provide a "
-                "concise response explaining that no further tool "
-                "execution is required.\n\n"
-
-                "You are not the evaluator. Do not declare the "
-                "user's objective complete."
             ),
         )
 
