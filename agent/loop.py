@@ -286,75 +286,162 @@ class AgentLoop:
                 tool_execution_count=len(state.tool_executions),
             )
 
-            # -----------------------------------------------------
-            # ASK PLANNER WHAT TO DO NEXT
-            # -----------------------------------------------------
+
+            # ---------------------------------
+            # 1. PLANNING PHASE
+            # ---------------------------------
 
             exhausted_tools = {
                 name
                 for name, count in state.tool_failure_counts.items()
-                if count >= 3
+                if count >= 2
             }
+
             available_tools = [
                 tool
                 for tool in tools
                 if tool["function"]["name"] not in exhausted_tools
             ]
-            plan = self.planner.plan(
+
+            # Planner receives no tools.
+            # Its responsibility is to produce an action plan.
+            plan = self.planner.plan(state)
+
+            planner_response = plan.response
+
+            self._record_model_call(
                 state,
-                tools=available_tools,
+                "planner",
+                planner_response,
             )
 
-            response = plan.response
-            self._record_model_call(state, "planner", response)
             record_task_event(
                 "model_response",
                 source="planner",
-                content=response.content or "",
-                tool_calls=[call.to_dict() for call in response.tool_calls],
-                finish_reason=response.finish_reason,
-                raw=response.raw,
+                content=planner_response.content or "",
+                tool_calls=[
+                    call.to_dict()
+                    for call in planner_response.tool_calls
+                ],
+                finish_reason=planner_response.finish_reason,
+                raw=planner_response.raw,
             )
+
             log_event(
                 "agent.iteration.planned",
                 iteration=state.iteration,
-                has_tool_calls=response.has_tool_calls,
-                tool_calls=[call.tool_name for call in response.tool_calls],
-                content_length=len(response.content or ""),
+                content_length=len(
+                    planner_response.content or ""
+                ),
             )
 
-            # -----------------------------------------------------
-            # MODEL DID NOT REQUEST A TOOL
-            # -----------------------------------------------------
+            # Planner must not execute tools.
+            if planner_response.has_tool_calls:
+                raise RuntimeError(
+                    "Planner unexpectedly returned tool calls. "
+                    "Planning must remain tool-free."
+                )
 
-            if not response.has_tool_calls:
+            planner_instruction = (
+                planner_response.content or ""
+            ).strip()
+
+            if not planner_instruction:
+                planner_instruction = (
+                    "Determine the next useful action from the "
+                    "original task and current execution state."
+                )
+
+            # Store the plan in conversation history.
+            # The executor will receive this instruction.
+            self.context.add_assistant_message(
+                state,
+                planner_instruction,
+            )
+
+            state.metadata["last_plan"] = {
+                "iteration": state.iteration,
+                "content": planner_instruction,
+            }
+
+            # ---------------------------------
+            # 2. EXECUTION PHASE
+            # ---------------------------------
+
+            execution = self.executor.execute(
+                state=state,
+                tools=available_tools,
+            )
+
+            executor_response = execution.response
+
+            self._record_model_call(
+                state,
+                "executor",
+                executor_response,
+            )
+
+            record_task_event(
+                "model_response",
+                source="executor",
+                content=executor_response.content or "",
+                tool_calls=[
+                    call.to_dict()
+                    for call in executor_response.tool_calls
+                ],
+                finish_reason=executor_response.finish_reason,
+                raw=executor_response.raw,
+            )
+
+            log_event(
+                "agent.iteration.executed",
+                iteration=state.iteration,
+                has_tool_calls=executor_response.has_tool_calls,
+                tool_calls=[
+                    call.tool_name
+                    for call in executor_response.tool_calls
+                ],
+            )
+
+            # ---------------------------------
+            # 3. NO TOOL EXECUTION REQUIRED
+            # ---------------------------------
+
+            if not executor_response.has_tool_calls:
+
                 answer = (
-                    response.content or ""
+                    executor_response.content or ""
                 ).strip()
 
+                if answer:
+                    self.context.add_assistant_message(
+                        state,
+                        answer,
+                    )
+
+                # Never claim unresolved operations succeeded.
                 if state.unresolved_tool_failures:
-                    self.context.add_assistant_message(state, answer)
                     self._synthesize_final_answer(state)
                     return state
 
-                self.context.add_assistant_message(
-                    state,
-                    answer,
-                )
+                # ---------------------------------
+                # 4. EVALUATION PHASE
+                # ---------------------------------
 
                 evaluation = self.evaluator.evaluate(
                     state=state,
                 )
-                self._record_model_call(state, "evaluator", evaluation)
+
+                self._record_model_call(
+                    state,
+                    "evaluator",
+                    evaluation,
+                )
 
                 self._store_evaluation(
                     state,
                     evaluation,
                 )
-
-                # -------------------------------------------------
-                # HONOR EVALUATOR CONTROL DECISION
-                # -------------------------------------------------
 
                 if self._handle_evaluation(
                     state,
@@ -364,6 +451,17 @@ class AgentLoop:
                     return state
 
                 continue
+
+            # ---------------------------------
+            # 5. TOOL EXECUTION REQUESTED
+            # ---------------------------------
+
+            # The executor has now produced actual tool calls.
+            # Pass them to the existing policy-controlled MCP
+            # execution section below.
+
+            response = executor_response
+
 
             # -----------------------------------------------------
             # MODEL REQUESTED TOOLS
