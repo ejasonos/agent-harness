@@ -10,6 +10,7 @@ from typing import Any
 
 from agent.context import ContextManager
 from agent.evaluator import Evaluator, NextAction
+from agent.executor import Executor
 from agent.planner import Planner
 from agent.recovery import RecoveryManager
 from agent.state import AgentState, ToolExecution
@@ -68,6 +69,7 @@ class AgentLoopConfig:
     max_subagent_iterations: int = DEFAULT_MAX_SUBAGENT_ITERATIONS
     max_subagent_tool_calls: int = DEFAULT_MAX_SUBAGENT_TOOL_CALLS
     max_subagent_task_chars: int = DEFAULT_MAX_SUBAGENT_TASK_CHARS
+    max_consecutive_executor_steps: int = 8
 
     def __post_init__(self) -> None:
         if self.max_subagents_per_run < 0:
@@ -78,7 +80,8 @@ class AgentLoopConfig:
             raise ValueError("max_subagent_tool_calls must be at least 1")
         if self.max_subagent_task_chars < 1:
             raise ValueError("max_subagent_task_chars must be at least 1")
-
+        if self.max_consecutive_executor_steps < 1:
+            raise ValueError("max_consecutive_executor_steps must be at least 1")
 
 class AgentLoop:
     """
@@ -135,6 +138,11 @@ class AgentLoop:
         self.planner = Planner(
             model=self.model,
             context=self.context,
+        )
+
+        self.executor = Executor(
+            model=self.model,
+            context=self.context
         )
 
         self.evaluator = Evaluator(
@@ -274,6 +282,7 @@ class AgentLoop:
         # ---------------------------------------------------------
         # MAIN AGENT LOOP
         # ---------------------------------------------------------
+        consecutive_executor_steps = 0
 
         for _ in range(
             self.config.max_iterations
@@ -290,79 +299,78 @@ class AgentLoop:
             # ---------------------------------
             # 1. PLANNING PHASE
             # ---------------------------------
-
             exhausted_tools = {
                 name
                 for name, count in state.tool_failure_counts.items()
-                if count >= 2
+                if count >= 3
             }
-
             available_tools = [
                 tool
                 for tool in tools
                 if tool["function"]["name"] not in exhausted_tools
             ]
 
-            # Planner receives no tools.
-            # Its responsibility is to produce an action plan.
-            plan = self.planner.plan(state)
-
-            planner_response = plan.response
-
-            self._record_model_call(
-                state,
-                "planner",
-                planner_response,
+            continue_executor = (
+                state.metadata.pop("continue_executor", False)
+                and consecutive_executor_steps
+                < self.config.max_consecutive_executor_steps
             )
 
-            record_task_event(
-                "model_response",
-                source="planner",
-                content=planner_response.content or "",
-                tool_calls=[
-                    call.to_dict()
-                    for call in planner_response.tool_calls
-                ],
-                finish_reason=planner_response.finish_reason,
-                raw=planner_response.raw,
-            )
-
-            log_event(
-                "agent.iteration.planned",
-                iteration=state.iteration,
-                content_length=len(
-                    planner_response.content or ""
-                ),
-            )
-
-            # Planner must not execute tools.
-            if planner_response.has_tool_calls:
-                raise RuntimeError(
-                    "Planner unexpectedly returned tool calls. "
-                    "Planning must remain tool-free."
+            if continue_executor:
+                log_event(
+                    "agent.executor.continuing",
+                    iteration=state.iteration,
+                    consecutive_step=consecutive_executor_steps + 1,
                 )
 
-            planner_instruction = (
-                planner_response.content or ""
-            ).strip()
+            else:                
+                consecutive_executor_steps = 0
 
-            if not planner_instruction:
+                plan = self.planner.plan(state)
+                planner_response = plan.response
+
+                self._record_model_call(
+                    state,
+                    "planner",
+                    planner_response,
+                )
+
+                record_task_event(
+                    "model_response",
+                    source="planner",
+                    content=planner_response.content or "",
+                    tool_calls=[
+                        call.to_dict()
+                        for call in planner_response.tool_calls
+                    ],
+                    finish_reason=planner_response.finish_reason,
+                    raw=planner_response.raw,
+                )
+
+                if planner_response.has_tool_calls:
+                    raise RuntimeError(
+                        "Planner unexpectedly returned tool calls."
+                    )
+
                 planner_instruction = (
-                    "Determine the next useful action from the "
-                    "original task and current execution state."
+                    planner_response.content or ""
+                ).strip()
+
+                if not planner_instruction:
+                    planner_instruction = (
+                        "Determine the next useful action from the "
+                        "original task and current execution state."
+                    )
+
+                self.context.add_assistant_message(
+                    state,
+                    planner_instruction,
                 )
 
-            # Store the plan in conversation history.
-            # The executor will receive this instruction.
-            self.context.add_assistant_message(
-                state,
-                planner_instruction,
-            )
-
-            state.metadata["last_plan"] = {
-                "iteration": state.iteration,
-                "content": planner_instruction,
-            }
+                state.metadata["last_plan"] = {
+                    "iteration": state.iteration,
+                    "content": planner_instruction,
+                }
 
             # ---------------------------------
             # 2. EXECUTION PHASE
@@ -372,6 +380,8 @@ class AgentLoop:
                 state=state,
                 tools=available_tools,
             )
+
+            consecutive_executor_steps += 1
 
             executor_response = execution.response
 
@@ -450,6 +460,10 @@ class AgentLoop:
                 ):
                     return state
 
+                # Executor returned no tools.
+                # Let the Planner decide the next phase.
+                state.metadata["continue_executor"] = False
+
                 continue
 
             # ---------------------------------
@@ -457,11 +471,9 @@ class AgentLoop:
             # ---------------------------------
 
             # The executor has now produced actual tool calls.
-            # Pass them to the existing policy-controlled MCP
             # execution section below.
 
             response = executor_response
-
 
             # -----------------------------------------------------
             # MODEL REQUESTED TOOLS
@@ -541,62 +553,6 @@ class AgentLoop:
                         tool_call_id=tool_call.call_id,
                     )
                     continue
-
-                # -------------------------------------------------
-                # CHECK TOOL POLICY
-                # -------------------------------------------------
-
-                policy_result = (
-                    self._check_tool_policy(
-                        state,
-                        tool_call,
-                    )
-                )
-
-                if policy_result is not None:
-                    log_event(
-                        "agent.tool.blocked",
-                        level=logging.WARNING,
-                        tool_name=tool_call.tool_name,
-                        call_id=tool_call.call_id,
-                        reason=policy_result,
-                    )
-                    state.add_message(
-                        Message(
-                            role="assistant",
-                            content=response.content or "",
-                            tool_calls=[tool_call],
-                        )
-                    )
-                    self.context.add_tool_message(
-                        state,
-                        content=policy_result,
-                        tool_name=tool_call.tool_name,
-                        tool_call_id=tool_call.call_id,
-                    )
-                    failed_execution = next(
-                        (
-                            execution
-                            for execution in reversed(state.tool_executions)
-                            if not execution.success
-                        ),
-                        None,
-                    )
-                    if failed_execution is not None:
-                        self._retrieve_journal_after_failure(
-                            state,
-                            failed_execution.tool_name,
-                        )
-
-                    continue
-
-                state.add_message(
-                    Message(
-                        role="assistant",
-                        content=response.content or "",
-                        tool_calls=[tool_call],
-                    )
-                )
 
                 # -------------------------------------------------
                 # EXECUTE TOOL
@@ -703,7 +659,6 @@ class AgentLoop:
 
                 if (
                     registered_tool is not None
-                    and registered_tool.policy.verify_after
                 ):
                     batch_verification_tools.append(
                         tool_call.tool_name
@@ -756,16 +711,19 @@ class AgentLoop:
                         dict.fromkeys(batch_verification_targets)
                     )
 
-            if last_execution is not None:
-                evaluation = self.evaluator.evaluate(
-                    state=state,
-                    tool_execution=last_execution,
-                )
-                self._record_model_call(state, "evaluator", evaluation)
-                self._store_evaluation(state, evaluation)
+            evaluation = self.evaluator.evaluate(
+                state=state,
+                tool_execution=last_execution,
+            )
+            self._record_model_call(state, "evaluator", evaluation)
+            self._store_evaluation(state, evaluation)
 
-                if self._handle_evaluation(state, evaluation):
-                    return state
+            if self._handle_evaluation(state, evaluation):
+                return state
+            
+            # Tool results have been returned.
+            # Allow another Executor turn without replanning.
+            state.metadata["continue_executor"] = True
 
             # -----------------------------------------------------
             # CLEAR CURRENT TOOL CALLS
@@ -1224,142 +1182,6 @@ class AgentLoop:
             "No earlier model responses or tool results were preserved."
         )
 
-    # =============================================================
-    # TOOL POLICY
-    # =============================================================
-
-    def _check_tool_policy(
-        self,
-        state: AgentState,
-        tool_call: ToolCall,
-    ) -> str | None:
-        """
-        Validate whether a tool call is allowed to execute.
-
-        Returns:
-
-            None
-                Tool is allowed.
-
-            str
-                Tool cannot execute yet and the returned message
-                is fed back into the model.
-        """
-
-        if tool_call.tool_name == "delegate_task":
-            return self._check_subagent_policy(state, tool_call)
-
-        tool = self.registry.get(
-            tool_call.tool_name
-        )
-
-        if tool is None:
-            return (
-                f"Unknown tool: "
-                f"{tool_call.tool_name}"
-            )
-
-        if (
-            state.verification_pending
-            and tool_call.tool_name not in VERIFICATION_TOOL_NAMES
-        ):
-            return (
-                "A previous mutation still requires verification. "
-                "Use read_file to inspect file contents or "
-                "directory_tree to verify directory state. "
-                "Use only tools present in the available tool list."
-            )
-
-        policy = tool.policy
-
-        # ---------------------------------------------------------
-        # ---------------------------------------------------------
-
-        if (
-            policy.avoid_repeat_after_failure
-            and state.has_failed_tool_call(
-                tool_call.tool_name,
-                tool_call.arguments,
-            )
-        ):
-            return (
-                "This exact tool call has already failed.\n\n"
-                f"Tool: {tool_call.tool_name}\n"
-                f"Arguments: {tool_call.arguments}\n\n"
-                "Do not repeat the same call. "
-                "Use the previous error to choose a different "
-                "target, argument, or strategy."
-            )
-
-        # ---------------------------------------------------------
-        # CHECK KNOWLEDGE PREREQUISITES
-        # ---------------------------------------------------------
-
-        target_path = self._knowledge_path(
-            self._extract_path_argument(
-                tool_call.arguments
-            )
-        )
-
-        missing = [
-            prerequisite
-            for prerequisite in policy.prerequisites
-            if (
-                (
-                    prerequisite in {
-                        "target_discovered",
-                        "target_inspected",
-                    }
-                    and target_path is None
-                )
-                or not state.has_knowledge(
-                    prerequisite,
-                    target_path,
-                )
-            )
-            and not self._new_target_does_not_need_inspection(
-                prerequisite,
-                tool_call.arguments,
-            )
-        ]
-
-        if not missing:
-            return None
-
-        # ---------------------------------------------------------
-        # RESOLVE KNOWN PREREQUISITES
-        # ---------------------------------------------------------
-
-        unresolved = []
-
-        for prerequisite in missing:
-
-            resolved = (
-                self._resolve_prerequisite(
-                    state,
-                    prerequisite,
-                    target_path,
-                )
-            )
-
-            if not resolved:
-                unresolved.append(
-                    prerequisite
-                )
-
-        if unresolved:
-            return (
-                "The requested tool cannot be executed yet "
-                "because required agent knowledge is missing.\n\n"
-                f"Tool: {tool_call.tool_name}\n"
-                f"Missing prerequisites: "
-                f"{', '.join(unresolved)}\n\n"
-                "Acquire the required knowledge first, then "
-                "retry the intended operation."
-            )
-
-        return None
-
     def _check_subagent_policy(
         self,
         state: AgentState,
@@ -1462,48 +1284,6 @@ class AgentLoop:
 
         return False
 
-    # =============================================================
-    # PREREQUISITE RESOLUTION
-    # =============================================================
-
-    def _resolve_prerequisite(
-        self,
-        state: AgentState,
-        prerequisite: str,
-        target_path: str | None = None,
-    ) -> bool:
-        """
-        Attempt to satisfy a semantic tool prerequisite.
-        """
-
-        if (
-            prerequisite in {
-                "target_discovered",
-                "target_inspected",
-            }
-            and target_path is None
-        ):
-            return False
-
-        if state.has_knowledge(
-            prerequisite,
-            target_path,
-        ):
-            return True
-
-        if prerequisite == "workspace_discovered":
-            return self._discover_workspace(
-                state
-            )
-
-        if prerequisite == "target_discovered":
-            return False
-
-        if prerequisite == "target_inspected":
-            return False
-
-        return False
-
     def _discover_workspace(
         self,
         state: AgentState,
@@ -1527,7 +1307,7 @@ class AgentLoop:
                 "max_depth": 4,
             },
             reason_for_tool=(
-                "Discover workspace structure to satisfy tool prerequisites."
+                "Discover workspace structure."
             ),
         )
 
@@ -1727,8 +1507,6 @@ class AgentLoop:
         prerequisite: str,
         arguments: dict[str, Any],
     ) -> bool:
-        if prerequisite != "target_inspected":
-            return False
 
         path = self._extract_path_argument(arguments)
 

@@ -4,7 +4,7 @@ from copy import deepcopy
 from typing import Any
 
 from mcp_client.client import MCPClient
-from mcp_client.schemas import MCPTool, ToolPolicy
+from mcp_client.schemas import MCPTool
 
 
 class ToolRegistry:
@@ -37,8 +37,6 @@ class ToolRegistry:
         """
         Discover tools from the MCP server and normalize them.
 
-        Every discovered tool receives a default ToolPolicy.
-
         Policies are metadata only at this layer. All discovered
         tools remain available to the model.
         """
@@ -61,15 +59,10 @@ class ToolRegistry:
                 raw_tool
             )
 
-            policy = self._default_policy_for_tool(
-                name=name,
-            )
-
             tool = MCPTool(
                 name=name,
                 description=description,
                 input_schema=input_schema,
-                policy=policy,
             )
 
             self._tools[name] = tool
@@ -110,303 +103,6 @@ class ToolRegistry:
         return list(self._tools.values())
 
     # =============================================================
-    # POLICY
-    # =============================================================
-
-    def _default_policy_for_tool(
-        self,
-        name: str,
-    ) -> ToolPolicy:
-        """
-        Return the default execution policy for a tool.
-
-        Policies describe contextual knowledge that should exist
-        before executing a tool.
-
-        IMPORTANT:
-
-        Policies do not determine whether a tool is shown to the
-        model. Every discovered tool is exposed to the model.
-
-        The agent runtime is responsible for enforcing these
-        prerequisites before execution.
-        """
-
-        # ---------------------------------------------------------
-        # DISCOVERY TOOLS
-        #
-        # These tools establish workspace/project knowledge and
-        # therefore do not require prior workspace knowledge.
-        # ---------------------------------------------------------
-
-        discovery_tools = {
-            "directory_tree",
-            "list_directory",
-            "list_files",
-            "workspace_tree",
-            "project_tree",
-            "detect_project",
-            "project_info",
-            "project_commands",
-            "detect_framework",
-            "git_status",
-            "git_diff",
-            "git_history",
-        }
-
-        # ---------------------------------------------------------
-        # INSPECTION TOOLS
-        #
-        # These operate on an already-known workspace.
-        # ---------------------------------------------------------
-
-        inspection_tools = {
-            "read_file",
-            "read_files",
-            "inspect_file",
-            "search_files",
-            "grep",
-            "find_in_files",
-
-            # Document / image inspection
-            "extract_text",
-            "extract_document_text",
-            "extract_pdf_text",
-            "image_info",
-            "html_to_text",
-        }
-
-        browser_inspection_tools = {
-            "browser_page_text",
-            "browser_page_snapshot",
-            "browser_page_snapshot",
-            "browser_element_text",
-            "browser_element_attribute",
-            "browser_element_exists",
-            "browser_page_html",
-            "browser_current_page",
-            "browser_get_console",
-            "browser_get_requests",
-            "browser_get_responses",
-            "browser_get_failed_requests",
-        }
-
-        # ---------------------------------------------------------
-        # FILE / DOCUMENT MUTATION TOOLS
-        #
-        # These require workspace knowledge and knowledge of the
-        # target before mutation.
-        #
-        # They also require post-execution verification.
-        # ---------------------------------------------------------
-
-        mutation_tools = {
-            "write_file",
-            "edit_file",
-            "modify_file",
-            "patch_file",
-            "delete_file",
-            "move_file",
-            "rename_file",
-
-            # Transformation tools
-            "crop_image",
-            "resize_image",
-            "convert_document",
-            "convert_image",
-            "download_file",
-            "web_download",
-            "render_pdf_pages",
-            "html_to_pdf",
-            "create_pdf",
-            "capture_screen",
-            "capture_region",
-        }
-
-        # ---------------------------------------------------------
-        # SHELL / PROCESS TOOLS
-        #
-        # Shell operations require knowledge of the workspace but
-        # do not necessarily require a previously inspected target.
-        # ---------------------------------------------------------
-
-        shell_tools = {
-            "execute_command",
-            "start_process",
-            "stop_process",
-            "remove_process",
-            "process_status",
-        }
-
-        # ---------------------------------------------------------
-        # TESTING / VERIFICATION TOOLS
-        #
-        # These can be used after workspace discovery. They may
-        # themselves reveal useful information about the project,
-        # so we do not require target_inspected here.
-        # ---------------------------------------------------------
-
-        testing_tools = {
-            "run_tests",
-            "run_test_file",
-            "run_linter",
-            "run_formatter_check",
-            "run_typecheck",
-            "run_build",
-        }
-
-        # ---------------------------------------------------------
-        # FORMATTER
-        #
-        # Formatting changes files, so it follows mutation policy.
-        # ---------------------------------------------------------
-
-        if name == "run_formatter":
-            return ToolPolicy(
-                prerequisites=[
-                    "workspace_discovered",
-                    "target_inspected",
-                ],
-                verify_after=True,
-            )
-
-        # ---------------------------------------------------------
-        # GIT MUTATION TOOLS
-        #
-        # Git mutations require workspace knowledge and should be
-        # followed by verification.
-        # ---------------------------------------------------------
-
-        git_mutation_tools = {
-            "git_add",
-            "git_unstage",
-            "git_commit",
-            "git_create_branch",
-            "git_switch_branch",
-            "git_delete_branch",
-            "git_restore",
-        }
-
-        # ---------------------------------------------------------
-        # BROWSER ACTION TOOLS
-        #
-        # Browser actions operate on browser state rather than
-        # workspace knowledge.
-        # ---------------------------------------------------------
-
-        browser_action_tools = {
-            "browser_launch",
-            "browser_close",
-            "browser_status",
-            "browser_goto",
-            "browser_click",
-            "browser_double_click",
-            "browser_type",
-            "browser_fill",
-            "browser_select",
-            "browser_press",
-            "browser_check",
-            "browser_uncheck",
-            "browser_hover",
-            "browser_scroll",
-            "browser_set_viewport",
-            "browser_back",
-            "browser_forward",
-            "browser_reload",
-            "browser_clear_console",
-            "browser_clear_network",
-            "browser_wait",
-        }
-
-        # ---------------------------------------------------------
-        # SCREENSHOT TOOLS
-        # ---------------------------------------------------------
-
-        screenshot_tools = {
-            "take_screenshot",
-            "screenshot",
-            "capture_screenshot",
-            "browser_screenshot",
-        }
-
-        # ---------------------------------------------------------
-        # DIAGNOSTIC TOOLS
-        # ---------------------------------------------------------
-
-        diagnostics_tools = {
-            "collect_diagnostics",
-            "parse_diagnostics",
-        }
-
-        # ---------------------------------------------------------
-        # POLICY RESOLUTION
-        # ---------------------------------------------------------
-
-        if name in discovery_tools:
-            return ToolPolicy()
-
-        if name in inspection_tools:
-            return ToolPolicy(
-                prerequisites=[
-                    "workspace_discovered",
-                ],
-            )
-
-        if name in browser_inspection_tools:
-            return ToolPolicy()
-
-        if name in mutation_tools:
-            return ToolPolicy(
-                prerequisites=[
-                    "workspace_discovered",
-                    "target_inspected",
-                ],
-                verify_after=name != "delete_file",
-            )
-
-        if name in shell_tools:
-            return ToolPolicy(
-                prerequisites=[
-                    "workspace_discovered",
-                ],
-            )
-
-        if name in testing_tools:
-            return ToolPolicy(
-                prerequisites=[
-                    "workspace_discovered",
-                ],
-            )
-
-        if name in git_mutation_tools:
-            return ToolPolicy(
-                prerequisites=[
-                    "workspace_discovered",
-                ],
-                verify_after=True,
-            )
-
-        if name in browser_action_tools:
-            return ToolPolicy()
-
-        if name in screenshot_tools:
-            return ToolPolicy()
-
-        if name in diagnostics_tools:
-            return ToolPolicy()
-
-        # ---------------------------------------------------------
-        # UNKNOWN TOOLS
-        #
-        # Unknown tools remain unrestricted by default.
-        #
-        # This is important because the registry should not
-        # accidentally impose assumptions on newly added tools.
-        # ---------------------------------------------------------
-
-        return ToolPolicy()
-
-    # =============================================================
     # MODEL TOOL DEFINITIONS
     # =============================================================
 
@@ -416,10 +112,6 @@ class ToolRegistry:
         """
         Convert every registered tool into Ollama-compatible
         tool definitions.
-
-        Policy metadata is intentionally not included in the model
-        schema. The model needs the tool's capability and interface,
-        while policy enforcement remains a runtime responsibility.
         """
 
         return [
@@ -442,9 +134,6 @@ class ToolRegistry:
         """
         Convert every registered tool into OpenAI-compatible
         tool definitions.
-
-        All tools are exposed regardless of their current policy
-        prerequisites.
         """
 
         return [

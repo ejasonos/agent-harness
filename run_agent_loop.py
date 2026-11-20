@@ -62,6 +62,9 @@ Traceback (most recent call last):
 ImportError: attempted relative import with no known parent package
 
 After resoving the error, ensure to test the code by running 'python check_bool.py' to confirm it runs successfully without failures.
+
+Use the edit_file tool and specify only the lines that need editing in order to complete this task.
+Use the execute_command tool to run 'python check_bool.py' and read the output to be sure the issue was resolved.
 """
 
 def task_func() -> str:

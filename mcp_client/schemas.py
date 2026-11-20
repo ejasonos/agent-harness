@@ -5,26 +5,6 @@ Data structures used by the MCP client and tool registry.
 from dataclasses import dataclass, field
 from typing import Any
 
-
-@dataclass
-class ToolPolicy:
-    """
-    Describes the reasoning and knowledge requirements for using a tool.
-
-    Prerequisites are semantic knowledge states rather than specific
-    tool names. This keeps the policy system independent of the exact
-    implementation used to acquire that knowledge.
-    """
-
-    prerequisites: list[str] = field(
-        default_factory=list
-    )
-
-    verify_after: bool = False
-
-    avoid_repeat_after_failure: bool = True
-
-
 @dataclass
 class MCPTool:
     """
@@ -37,10 +17,6 @@ class MCPTool:
 
     input_schema: dict[str, Any] = field(
         default_factory=dict
-    )
-
-    policy: ToolPolicy = field(
-        default_factory=ToolPolicy
     )
 
     @property

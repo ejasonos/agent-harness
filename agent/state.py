@@ -234,43 +234,6 @@ class AgentState:
             os.path.normpath(path)
         )
 
-    def has_knowledge(
-        self,
-        prerequisite: str,
-        target_path: str | None = None,
-    ) -> bool:
-        """
-        Check whether a semantic prerequisite is satisfied.
-
-        Supported prerequisites currently include:
-
-            workspace_discovered
-            target_discovered
-            target_inspected
-        """
-
-        if prerequisite == "workspace_discovered":
-            return self.workspace_discovered
-
-        if prerequisite == "target_discovered":
-            if target_path is not None:
-                return (
-                    self._normalize_path(target_path)
-                    in self.discovered_paths
-                )
-            return bool(self.discovered_paths)
-
-        if prerequisite == "target_inspected":
-            if target_path is not None:
-                return (
-                    self._normalize_path(target_path)
-                    in self.inspected_files
-                )
-            return bool(self.inspected_files)
-
-        # Unknown prerequisites are considered unsatisfied.
-        return False
-
     # -------------------------------------------------------------
     # FAILED CALL TRACKING
     # -------------------------------------------------------------
